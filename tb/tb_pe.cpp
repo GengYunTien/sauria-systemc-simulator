@@ -99,37 +99,34 @@ void TB_PE::tb_proc() {
     rst_n.write(true);
     wait();
 
-    // Test 1: basic MAC accumulation, context switch, and scan read-out.
-    // drive(1,7) -> acc=7; drive(2,4) -> acc=15;
-    // drive(3,1,ctx) -> acc=18, swap: reserve<-18, acc<-0
-    // scan -> scan_out=18
     std::cout << "\n=== Test 1: Basic MAC + ctx_switch + scan ===\n";
+    // drive(1,7) -> acc=7; drive(2,4) -> acc=15;
+    // drive(3,1,ctx) -> acc=18, swap: reserve<-18, acc<-0;
+    // scan read -> scan_out=18, reserve<-0
     drive(1.0f, 7.0f);
-    check("T1 act_out",   act_out.read(), 1.0f);
+    check("T1 act_out",  act_out.read(), 1.0f);
     drive(2.0f, 4.0f);
-    check("T2 act_out",   act_out.read(), 2.0f);
+    check("T2 act_out",  act_out.read(), 2.0f);
     drive(3.0f, 1.0f, /*ctx=*/true);
-    check("T3 act_out",   act_out.read(), 3.0f);
-    check("T3 ctx_out",   ctx_out.read(), true);
+    check("T3 act_out",  act_out.read(), 3.0f);
+    check("T3 ctx_out",  ctx_out.read(), true);
     drive(0.0f, 0.0f, false, true, /*scan=*/true);
-    check("T1 scan_out",  scan_out.read(), 18.0f);
+    check("T1 scan_out", scan_out.read(), 18.0f);
 
-    // Test 2: preload via scan_in.
-    // Inject 5.0 into reserve_reg while stalled, then ctx_switch to make it
-    // the accumulator base.  Accumulate 2*3=6 -> total 11; scan -> 11.
     std::cout << "\n=== Test 2: Preload via scan_in ===\n";
-    // State: acc=0, reserve_reg=0
-    drive(0.0f, 0.0f, false, /*pen=*/false, /*sen=*/true, /*sin=*/5.0f);
+    // Scan preload requires pipe_en=1 (RTL: sc_reg_en = (cscan_en|cswitch) & pipeline_en).
+    // drive(0,0, pen=true, sen=true, sin=5) -> reserve=5, acc=0
+    // ctx_switch -> acc=5, reserve=0; drive(2,3) -> acc=11
+    // ctx_switch -> reserve=11; scan read -> scan_out=11
+    drive(0.0f, 0.0f, false, /*pen=*/true, /*sen=*/true, /*sin=*/5.0f);
     drive(0.0f, 0.0f, /*ctx=*/true);
     drive(2.0f, 3.0f);
     drive(0.0f, 0.0f, /*ctx=*/true);
     drive(0.0f, 0.0f, false, true, true);
-    check("T2 scan_out",  scan_out.read(), 11.0f);
+    check("T2 scan_out", scan_out.read(), 11.0f);
 
-    // Test 3: pipe_en stall freezes the accumulator.
-    // acc=9, stall 3 cycles, acc+=1=10; scan -> 10.
     std::cout << "\n=== Test 3: pipe_en stall ===\n";
-    // State: acc=0
+    // acc=9, stall 3 cycles, acc+=1=10; scan -> 10.
     drive(3.0f, 3.0f);
     drive(0.0f, 0.0f, false, /*pen=*/false);
     drive(0.0f, 0.0f, false, false);
@@ -137,25 +134,24 @@ void TB_PE::tb_proc() {
     drive(1.0f, 1.0f);
     drive(0.0f, 0.0f, /*ctx=*/true);
     drive(0.0f, 0.0f, false, true, true);
-    check("T3 scan_out",  scan_out.read(), 10.0f);
+    check("T3 scan_out", scan_out.read(), 10.0f);
 
-    // Test 4: scan_en works regardless of pipe_en.
-    // acc=5, ctx_switch, then read out while stalled.
-    std::cout << "\n=== Test 4: scan_en independent of pipe_en ===\n";
+    std::cout << "\n=== Test 4: scan_out visible regardless of pipe_en ===\n";
+    // scan_out always reflects reserve_reg (RTL: assign o_c = mac_sc_q).
+    // Even with pipe_en=0, the pre-update value is readable.
     drive(5.0f, 1.0f);
     drive(0.0f, 0.0f, /*ctx=*/true);
     drive(0.0f, 0.0f, false, /*pen=*/false, /*sen=*/true);
-    check("T4 scan_out",  scan_out.read(), 5.0f);
+    check("T4 scan_out", scan_out.read(), 5.0f);
 
-    // Test 5: zero gating preserves an existing accumulator value.
-    // Build acc=10, then present zero operands; acc must remain 10.
     std::cout << "\n=== Test 5: Zero gating ===\n";
+    // Build acc=10, then present zero operands; acc must remain 10.
     drive(2.0f, 5.0f);
-    drive(0.0f, 5.0f); // act=0 -> gated
-    drive(5.0f, 0.0f); // wgt=0 -> gated
+    drive(0.0f, 5.0f);  // act=0 -> gated
+    drive(5.0f, 0.0f);  // wgt=0 -> gated
     drive(0.0f, 0.0f, /*ctx=*/true);
     drive(0.0f, 0.0f, false, true, true);
-    check("T5 scan_out",  scan_out.read(), 10.0f);
+    check("T5 scan_out", scan_out.read(), 10.0f);
 
     // Summary
     std::cout << "\n";

@@ -16,6 +16,10 @@ void PE::proc() {
     wait(); // sync to first active posedge after reset
 
     while (true) {
+        // scan_out always reflects reserve_reg (RTL: assign o_c = mac_sc_q).
+        // Written before any update this cycle so the TB reads the pre-update value.
+        scan_out.write(reserve_reg);
+
         if (pipe_en.read()) {
             act_reg = act_in.read();
             wgt_reg = wgt_in.read();
@@ -30,20 +34,18 @@ void PE::proc() {
                 accumulator += act_reg * wgt_reg;
             }
 
-            // Context switch: swap after MAC so this cycle's result
-            // is captured before moving it to the reserve register.
+            // Context switch: swap after MAC so this cycle's result is captured.
+            // ctx_switch takes priority over scan preload
+            // (RTL: mac_sc_d = cswitch ? mac_q : i_c).
             if (ctx_reg) {
                 fp16_t tmp  = accumulator;
                 accumulator = reserve_reg;
                 reserve_reg = tmp;
+            } else if (scan_en.read()) {
+                // Scan preload requires pipe_en=1
+                // (RTL: sc_reg_en = (cscan_en | cswitch) & pipeline_en).
+                reserve_reg = scan_in.read();
             }
-        }
-
-        // Scan chain is independent of pipe_en.
-        // Exposes reserve_reg for read-out; also accepts preload via scan_in.
-        if (scan_en.read()) {
-            scan_out.write(reserve_reg);
-            reserve_reg = scan_in.read();
         }
 
         wait();
