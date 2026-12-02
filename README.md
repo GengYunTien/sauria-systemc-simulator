@@ -1,7 +1,8 @@
 # sauria-systemc-simulator
 
 Cycle-accurate SystemC model of the [SAURIA](https://github.com/bsc-loca/sauria)
-systolic-array convolution accelerator, validated against Verilator RTL simulation.
+systolic-array convolution accelerator, targeting cycle-by-cycle validation
+against Verilator RTL simulation.
 
 ## Overview
 
@@ -13,10 +14,9 @@ in SystemC C++17, using Verilator-generated RTL simulation as the validation gro
 
 ```
 Data Feeder ──┐
-              ├──→ Systolic Array ──→ PSM (Partial Sums Manager)
-Weight Feeder ┘
-        ↑
-  Main Controller
+              ├──→ Systolic Array ──→ PSM ──→ Output
+Weight Feeder ┘          ↑
+                  Main Controller
 ```
 
 | Module | Description |
@@ -31,11 +31,13 @@ Weight Feeder ┘
 
 | Module | SystemC model | Verilator validation |
 |--------|:---:|:---:|
+| PE | ✅ | ⬜ |
+| PE_ROW | ✅ | ⬜ |
+| Systolic Array | ✅ | ⬜ |
 | Data Feeder | 🚧 | ⬜ |
 | Weight Feeder | 🚧 | ⬜ |
-| Systolic Array | 🚧 | ⬜ |
-| PSM | 🚧 | ⬜ |
-| Main Controller | 🚧 | ⬜ |
+| PSM | ⬜ | ⬜ |
+| Main Controller | ⬜ | ⬜ |
 
 ## Getting Started
 
@@ -56,6 +58,20 @@ make docker-build
 
 ```bash
 make dev
+```
+
+### Run unit tests
+ 
+```bash
+make test
+```
+
+Expected: 4/4 tests passed (tb_pe, tb_pe_row, tb_sa_array, tb_gemm).
+
+To clean build artifacts:
+
+```bash
+make clean
 ```
 
 ### Build RTL Test-Sim (once, inside container)
