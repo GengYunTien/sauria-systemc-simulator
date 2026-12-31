@@ -1,32 +1,44 @@
 #include "sa_array.h"
 
-SA_ARRAY::SA_ARRAY(sc_core::sc_module_name nm)
-    : sc_module(nm),
-      act_in  ("act_in",  SA_Y),
-      act_out ("act_out", SA_Y),
-      wgt_in  ("wgt_in",  SA_Y * SA_X),
-      wgt_out ("wgt_out", SA_Y * SA_X),
-      ctx_in  ("ctx_in",  SA_Y * SA_X),
-      ctx_out ("ctx_out", SA_Y * SA_X),
-      scan_in ("scan_in", SA_Y),
-      scan_out("scan_out",SA_Y),
-      rows    ("row",     SA_Y)
-{
-    for (int r = 0; r < SA_Y; ++r) {
-        rows[r].clk    (clk);
-        rows[r].rst_n  (rst_n);
-        rows[r].pipe_en(pipe_en);
-        rows[r].scan_en(scan_en);
-        rows[r].act_in (act_in[r]);
-        rows[r].act_out(act_out[r]);
-        rows[r].scan_in (scan_in[r]);
-        rows[r].scan_out(scan_out[r]);
+#include <string>
 
-        for (int c = 0; c < SA_X; ++c) {
-            rows[r].wgt_in[c] (wgt_in [r * SA_X + c]);
-            rows[r].wgt_out[c](wgt_out[r * SA_X + c]);
-            rows[r].ctx_in[c] (ctx_in [r * SA_X + c]);
-            rows[r].ctx_out[c](ctx_out[r * SA_X + c]);
+SaArray::SaArray(sc_module_name name) : sc_module(name) {
+    pes_.resize(SA_Y);
+    for (int j = 0; j < SA_Y; ++j) {
+        pes_[j].resize(SA_X);
+        for (int i = 0; i < SA_X; ++i) {
+            const std::string n = "pe_" + std::to_string(j) + "_" + std::to_string(i);
+            pes_[j][i] = std::make_unique<PE>(n.c_str());
+        }
+    }
+
+    for (int j = 0; j < SA_Y; ++j) {
+        for (int i = 0; i < SA_X; ++i) {
+            PE& p = *pes_[j][i];
+
+            // Global signals go to every PE.
+            p.clk(clk);
+            p.rstn(rstn);
+            p.reg_clear(reg_clear);
+            p.pipeline_en(pipeline_en);
+            p.cscan_en(cscan_en);
+
+            // Activation: enters on the left edge, then hops to the right.
+            if (i == 0) p.i_a(i_a_arr[j]);
+            else        p.i_a(pes_[j][i - 1]->a_q);
+
+            // Weight and context switch: enter on the top edge, then hop down.
+            if (j == 0) {
+                p.i_b(i_b_arr[i]);
+                p.i_cswitch(i_cswitch_arr[i]);
+            } else {
+                p.i_b(pes_[j - 1][i]->b_q);
+                p.i_cswitch(pes_[j - 1][i]->cswitch_q);
+            }
+
+            // Scan chain: enters on the right edge, then hops to the left.
+            if (i == SA_X - 1) p.i_c(i_c_arr[j]);
+            else               p.i_c(pes_[j][i + 1]->mac_sc_q);
         }
     }
 }
