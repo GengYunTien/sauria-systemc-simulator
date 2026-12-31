@@ -21,7 +21,7 @@ target_link_libraries(tb_replay PRIVATE sa_array_lib)
 # The trace is produced from the Verilator run ("make trace"), it is not in git.
 # When it is missing the test is reported as SKIPPED, not as a failure.
 set(TRACE_PREFIX "${CMAKE_CURRENT_SOURCE_DIR}/traces/trace_8000"
-    CACHE STRING "Trace prefix (<prefix>.bin / <prefix>.names) used by replay_stage1")
+    CACHE STRING "Trace prefix (<prefix>.bin / <prefix>.names) used by replay_trace")
 enable_testing()
-add_test(NAME replay_stage1 COMMAND tb_replay ${TRACE_PREFIX})
-set_tests_properties(replay_stage1 PROPERTIES SKIP_RETURN_CODE 77)
+add_test(NAME replay_trace COMMAND tb_replay ${TRACE_PREFIX})
+set_tests_properties(replay_trace PROPERTIES SKIP_RETURN_CODE 77)

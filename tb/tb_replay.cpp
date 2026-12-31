@@ -1,4 +1,4 @@
-// Trace replay testbench (stage 1: non-arithmetic registers).
+// Trace replay testbench (stage 1 + 2: all registers incl. mac_q / mac_sc_q, and o_c_arr).
 //
 // Reads a trace written by scripts/trace_to_bin.py, drives the SaArray with
 // the RTL's own inputs, and after every clock edge compares each PE register
@@ -64,12 +64,12 @@ struct Trace {
     uint16_t A(uint32_t cyc, int column) const { return after[(size_t)cyc * c + column]; }
 };
 
-// ---- registers compared in stage 1 ----------------------------------------
+// ---- registers compared every cycle ----------------------------------------
 struct Reg {
     const char* name;
     std::function<uint32_t(const PE&)> get;
 };
-static const std::vector<Reg>& stage1_regs() {
+static const std::vector<Reg>& pe_regs() {
     static const std::vector<Reg> r = {
         {"a_q",           [](const PE& p) { return (uint32_t)p.a_q.read(); }},
         {"b_q",           [](const PE& p) { return (uint32_t)p.b_q.read(); }},
@@ -79,6 +79,9 @@ static const std::vector<Reg>& stage1_regs() {
         {"zero_det_q1",   [](const PE& p) { return (uint32_t)p.zero_det_q1.read(); }},
         {"a_zd_q",        [](const PE& p) { return (uint32_t)p.a_zd_q.read(); }},
         {"b_zd_q",        [](const PE& p) { return (uint32_t)p.b_zd_q.read(); }},
+        // stage 2: arithmetic
+        {"mac_q",         [](const PE& p) { return (uint32_t)p.mac_q.read(); }},
+        {"mac_sc_q",      [](const PE& p) { return (uint32_t)p.mac_sc_q.read(); }},
     };
     return r;
 }
@@ -97,7 +100,7 @@ SC_MODULE(Tb) {
 
     // column ids resolved once, not per cycle
     int c_rstn, c_clr, c_en, c_scan, c_csw;
-    int c_a[SA_Y], c_b[SA_X], c_c[SA_Y];
+    int c_a[SA_Y], c_b[SA_X], c_c[SA_Y], c_oc[SA_Y];
     std::vector<int> c_reg[SA_Y][SA_X];   // [j][i][register index]
 
     SC_HAS_PROCESS(Tb);
@@ -116,11 +119,12 @@ SC_MODULE(Tb) {
         for (int j = 0; j < SA_Y; ++j) {
             c_a[j] = tr.id("port:i_a_arr[" + std::to_string(j) + "]");
             c_c[j] = tr.id("port:i_c_arr[" + std::to_string(j) + "]");
+            c_oc[j] = tr.id("port:o_c_arr[" + std::to_string(j) + "]");
         }
         for (int i = 0; i < SA_X; ++i) c_b[i] = tr.id("port:i_b_arr[" + std::to_string(i) + "]");
         for (int j = 0; j < SA_Y; ++j)
             for (int i = 0; i < SA_X; ++i)
-                for (const Reg& r : stage1_regs())
+                for (const Reg& r : pe_regs())
                     c_reg[j][i].push_back(tr.id("pe[" + std::to_string(j) + "][" +
                                                 std::to_string(i) + "]:" + r.name));
 
@@ -148,7 +152,7 @@ SC_MODULE(Tb) {
     // returns true when the cycle is clean
     bool check(uint32_t n) {
         bool clean = true;
-        const auto& regs = stage1_regs();
+        const auto& regs = pe_regs();
         for (int j = 0; j < SA_Y; ++j)
             for (int i = 0; i < SA_X; ++i)
                 for (size_t k = 0; k < regs.size(); ++k) {
@@ -162,6 +166,15 @@ SC_MODULE(Tb) {
                     }
                     if (!report_all) return false;
                 }
+        // SA output port o_c_arr[j] = PE[j][0].mac_sc_q
+        for (int j = 0; j < SA_Y; ++j) {
+            const uint32_t got = dut.o_c(j), exp = tr.A(n, c_oc[j]);
+            if (got == exp) continue;
+            clean = false;
+            if (mismatches++ < 20)
+                printf("MISMATCH cycle %u  o_c_arr[%d]  model=0x%04x  rtl=0x%04x\n", n, j, got, exp);
+            if (!report_all) return false;
+        }
         return clean;
     }
 
@@ -172,11 +185,11 @@ SC_MODULE(Tb) {
             if (!check(n) && !report_all) break;
             if (n + 1 < cycles) drive(n + 1);
         }
-        const size_t per_cycle = (size_t)SA_Y * SA_X * stage1_regs().size();
+        const size_t per_cycle = (size_t)SA_Y * SA_X * pe_regs().size() + SA_Y;
         if (mismatches == 0)
-            printf("PASS: %u cycles x %zu register values, all bit-exact\n", cycles, per_cycle);
+            printf("PASS: %u cycles x %zu register / port values, all bit-exact\n", cycles, per_cycle);
         else
-            printf("FAIL: %d mismatch(es) (stage 1: mac_q / mac_sc_q are not compared)\n", mismatches);
+            printf("FAIL: %d mismatch(es)\n", mismatches);
         sc_stop();
     }
 };

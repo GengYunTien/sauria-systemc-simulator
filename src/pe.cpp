@@ -19,6 +19,10 @@ void PE::clear_all() {
     b_zd_q.write(0);
     mac_q.write(0);
     mac_sc_q.write(0);
+    prod_q.write(0);
+    exp_prod_q.write(0);
+    sign_a_q.write(false);
+    sign_b_q.write(false);
 }
 
 void PE::seq() {
@@ -46,6 +50,9 @@ void PE::seq() {
     // pipeline_ff_en == i_pipeline_en (i_cell_en is tied to 1 in this design).
     const bool en = pipeline_en.read();
 
+    const bool cs = cswitch_q_ext.read();
+    const bool zq1 = zero_det_q1.read();
+
     if (en) {
         // RTL block prop_reg: propagation registers
         a_q.write(a);
@@ -69,13 +76,36 @@ void PE::seq() {
             a_zd_q.write(a);
             b_zd_q.write(b);
         }
+
+        // FMA intermediate register (INTERMEDIATE_PIPELINE_STAGE == 1):
+        // multiplier output of the CURRENT a_zd_q / b_zd_q (old values).
+        const fma16::FmaProd p = fma16::fma_mul(a_zd_q.read(), b_zd_q.read());
+        prod_q.write(p.product);
+        exp_prod_q.write(p.exp_prod);
+        sign_a_q.write(p.sign_a);
+        sign_b_q.write(p.sign_b);
     }
 
-    // RTL blocks sc_reg + acc_reg are deferred to stage 2:
+    // RTL block acc_reg:
+    //   acc_read_en = pipeline_ff_en & (cswitch_q_ext | ~zero_det_q1)
+    //   mac_q_mux   = cswitch_q_ext ? mac_sc_q : mac_q       (FMA addend)
+    //   msel        = zero_det_q1 & cswitch_q_ext            (product forced to 0)
+    // (mac_q_zd differs from mac_q_mux only when zero_det_q1 & ~cswitch_q_ext,
+    //  and then acc_read_en is 0, so the addend is never used.)
+    if (en && (cs || !zq1)) {
+        fma16::FmaProd p;
+        p.product = prod_q.read();
+        p.exp_prod = exp_prod_q.read();
+        p.sign_a = sign_a_q.read();
+        p.sign_b = sign_b_q.read();
+        const fp16_t addend = cs ? mac_sc_q.read() : mac_q.read();
+        mac_q.write(fma16::fma_add(p, addend, zq1 && cs));
+    }
+
+    // RTL block sc_reg: scan register
     //   sc_reg_en = (cscan_en | cswitch_q_ext) & pipeline_en
     //   mac_sc_d  = cswitch_q_ext ? mac_q : i_c
-    //   mac_sc_q <= mac_sc_d      when sc_reg_en
-    //   mac_q    <= mac_d         when acc_read_en   (needs the FMA)
-    // mac_sc_q depends on mac_q whenever cswitch_q_ext is 1, so it cannot be
-    // checked before the arithmetic exists.
+    if (en && (cscan_en.read() || cs)) {
+        mac_sc_q.write(cs ? mac_q.read() : i_c.read());
+    }
 }
