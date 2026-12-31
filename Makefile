@@ -23,9 +23,27 @@ test-sim-build:
 	version=FP16_8x16 \
 	$(MAKE) -C $(SAURIA_SIM_DIR)
 
+# RTL reference trace for the replay test:  new.vcd -> traces/trace_<N>.{bin,names}
+# new.vcd comes from running the Verilator simulator (see README).
+# Traces live outside build/ so that "make clean" does not throw them away.
+VCD          := $(SAURIA_SIM_DIR)/new.vcd
+TRACE_CYCLES ?= 8000
+TRACE_DIR    := traces
+TRACE        := $(TRACE_DIR)/trace_$(TRACE_CYCLES)
+
+trace: $(TRACE).bin
+
+$(TRACE).bin: $(VCD)
+	mkdir -p $(TRACE_DIR)
+	python3 scripts/vcd_to_trace.py $(VCD) -o $(TRACE_DIR)/trace.npz --max-cycles $(TRACE_CYCLES)
+	python3 scripts/trace_to_bin.py $(TRACE_DIR)/trace.npz -o $(TRACE)
+
+# Override on the command line if SystemC is installed elsewhere.
+SYSTEMC_CMAKE_DIR ?= /opt/systemc/lib/cmake/SystemCLanguage
+
 $(BUILD_DIR)/Makefile:
 	cmake -S . -B $(BUILD_DIR) -DCMAKE_BUILD_TYPE=Debug \
-	      -DSystemCLanguage_DIR=/opt/systemc/lib/cmake/SystemCLanguage
+	      -DSystemCLanguage_DIR=$(SYSTEMC_CMAKE_DIR)
 
 test: $(BUILD_DIR)/Makefile
 	cmake --build $(BUILD_DIR)
