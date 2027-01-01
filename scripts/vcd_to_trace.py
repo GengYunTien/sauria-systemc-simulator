@@ -1,6 +1,22 @@
 #!/usr/bin/env python3
 """Extract the SAURIA systolic-array boundary and PE-internal signals from a
-Verilator VCD into a compact per-cycle trace (.npz).
+Verilator VCD into a flat binary trace that the C++ replay testbench reads.
+
+Output files (given -o PREFIX):
+  PREFIX.bin    little-endian, no padding
+                  char[8]   magic  = "SATRACE1"
+                  uint32    ncycles
+                  uint32    ncols
+                  uint16    before[ncycles][ncols]   (row-major)
+                  uint16    after [ncycles][ncols]
+  PREFIX.names  one signal name per line; line number == column index
+
+Column names (ports already in RTL index order, see docs/pe_rtl_spec.md 9.1):
+  port:i_a_arr[j]  port:i_b_arr[i]  port:i_c_arr[j]  port:o_c_arr[j]
+  port:i_cswitch_arr (16-bit vector, bit (X-1-i) drives column i)
+  port:i_cscan_en  port:i_pipeline_en  port:i_reg_clear  port:i_rstn  port:i_thres
+  pe[j][i]:a_q  b_q  cswitch_q  cswitch_q_ext  zero_det_q0  zero_det_q1
+                a_zd_q  b_zd_q  mac_q  mac_sc_q
 
 For every rising edge of sa_array_i.i_clk two snapshots are stored:
   before[n] : signal values held just BEFORE the edge (what the edge samples)
@@ -10,16 +26,18 @@ The VCD is streamed once and only the signals of interest are tracked, so a
 multi-GB file needs only a few hundred MB of RAM.
 
 Usage:
-  python3 tools/vcd_to_trace.py new.vcd -o trace_t4.npz
-  python3 tools/vcd_to_trace.py new.vcd -o quick.npz --max-cycles 2000
+  python3 scripts/vcd_to_trace.py new.vcd -o traces/trace_full
+  python3 scripts/vcd_to_trace.py new.vcd -o traces/quick --max-cycles 2000
 """
 import argparse
-import json
+import os
 import re
+import struct
 import sys
 import time
+from array import array
 
-import numpy as np
+MAGIC = b"SATRACE1"
 
 # Registers of sa_processing_element that are tracked for every PE.
 PE_SIGS = ["a_q", "b_q", "cswitch_q", "cswitch_q_ext", "zero_det_q0",
@@ -121,7 +139,7 @@ def to_int(bits):
                    .replace(b"z", b"0").replace(b"Z", b"0"), 2)
 
 
-def read_body(f, id_to_cols, clk_id, ncols, dtype, max_cycles, total_size):
+def read_body(f, id_to_cols, clk_id, ncols, max_cycles, total_size):
     state = [0] * ncols
     clk_state = None
     pend = []
@@ -135,13 +153,13 @@ def read_body(f, id_to_cols, clk_id, ncols, dtype, max_cycles, total_size):
         nonlocal clk_state, pend, pend_clk
         rise = (pend_clk == 1 and clk_state == 0)
         if rise:
-            b = np.array(state, dtype=dtype)
+            b = array("H", state)
         for cols, v in pend:
             for c in cols:
                 state[c] = v
         if rise:
             before_rows.append(b)
-            after_rows.append(np.array(state, dtype=dtype))
+            after_rows.append(array("H", state))
             times.append(t)
         if pend_clk is not None:
             clk_state = pend_clk
@@ -185,7 +203,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("vcd")
-    ap.add_argument("-o", "--out", required=True, help="output .npz")
+    ap.add_argument("-o", "--out", required=True, help="output prefix (writes PREFIX.bin, PREFIX.names)")
     ap.add_argument("--sa-scope", default="sa_array_i",
                     help="module name of the systolic array scope")
     ap.add_argument("--raw-port-index", action="store_true",
@@ -194,28 +212,36 @@ def main():
                     help="stop after N rising edges (0 = whole file)")
     args = ap.parse_args()
 
-    import os
     total = os.path.getsize(args.vcd)
     with open(args.vcd, "rb", buffering=16 * 1024 * 1024) as f:
-        sa_path, names, widths, id_to_cols, clk_id, ts = parse_header(f, args.sa_scope, not args.raw_port_index)
-        dtype = np.uint16 if max(widths) <= 16 else np.uint32
-        print("scope   : %s" % ".".join(sa_path), file=sys.stderr)
-        print("columns : %d (%s)" % (len(names), np.dtype(dtype).name), file=sys.stderr)
+        sa_path, names, widths, id_to_cols, clk_id, ts = parse_header(
+            f, args.sa_scope, not args.raw_port_index)
+        if max(widths) > 16:
+            sys.exit("error: a signal is wider than 16 bits; the format stores uint16")
+        print("scope    : %s" % ".".join(sa_path), file=sys.stderr)
+        print("columns  : %d" % len(names), file=sys.stderr)
         print("timescale: %s" % ts, file=sys.stderr)
         before, after, times = read_body(f, id_to_cols, clk_id, len(names),
-                                         dtype, args.max_cycles, total)
+                                         args.max_cycles, total)
 
     if not times:
         sys.exit("error: no rising clock edge found")
-    meta = {"vcd": args.vcd, "sa_scope": ".".join(sa_path), "timescale": ts,
-            "ports_reindexed_to_rtl": not args.raw_port_index}
-    np.savez_compressed(args.out,
-                        before=np.stack(before), after=np.stack(after),
-                        times=np.array(times, dtype=np.int64),
-                        names=np.array(names), widths=np.array(widths),
-                        meta=json.dumps(meta))
-    print("wrote %s: %d cycles x %d signals" % (args.out, len(times), len(names)),
-          file=sys.stderr)
+    if args.max_cycles:
+        before, after = before[:args.max_cycles], after[:args.max_cycles]
+    n, c = len(before), len(names)
+    big = sys.byteorder == "big"
+    with open(args.out + ".bin", "wb") as f:
+        f.write(MAGIC)
+        f.write(struct.pack("<II", n, c))
+        for rows in (before, after):
+            for row in rows:
+                if big:
+                    row.byteswap()
+                row.tofile(f)
+    with open(args.out + ".names", "w") as f:
+        f.write("\n".join(names) + "\n")
+    print("wrote %s.bin (%d cycles x %d cols, %.1f MB) and %s.names" %
+          (args.out, n, c, (16 + 4 * n * c) / 1e6, args.out), file=sys.stderr)
 
 
 if __name__ == "__main__":

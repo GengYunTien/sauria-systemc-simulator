@@ -2,7 +2,7 @@ IMAGE     := sauria-systemc-dev:latest
 CONTAINER := sauria-dev
 BUILD_DIR := build
 
-.PHONY: docker-build dev test-sim-build clean test
+.PHONY: docker-build dev test-sim-build trace clean test
 
 docker-build:
 	docker build -t $(IMAGE) .
@@ -35,8 +35,7 @@ trace: $(TRACE).bin
 
 $(TRACE).bin: $(VCD)
 	mkdir -p $(TRACE_DIR)
-	python3 scripts/vcd_to_trace.py $(VCD) -o $(TRACE_DIR)/trace.npz --max-cycles $(TRACE_CYCLES)
-	python3 scripts/trace_to_bin.py $(TRACE_DIR)/trace.npz -o $(TRACE)
+	python3 scripts/vcd_to_trace.py $(VCD) -o $(TRACE) --max-cycles $(TRACE_CYCLES)
 
 # Override on the command line if SystemC is installed elsewhere.
 SYSTEMC_CMAKE_DIR ?= /opt/systemc/lib/cmake/SystemCLanguage
