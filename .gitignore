@@ -1,4 +1,10 @@
 # Build outputs
 build/
-# Trace files
+
+# Trace files (generated from the RTL simulation, large)
 traces/
+*.vcd
+*.npz
+
+# Python
+__pycache__/
